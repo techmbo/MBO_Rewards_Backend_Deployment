@@ -16,7 +16,7 @@ const DRAIN_PATH = new URL("../.github/workflows/sync-drain.yml", import.meta.ur
 const START = readFileSync(START_PATH, "utf8");
 const DRAIN = readFileSync(DRAIN_PATH, "utf8");
 
-const PRODUCTION_BASE = "https://mbo-rewards-backend.vercel.app";
+const PRODUCTION_BASE = "https://api.mborewards.com";
 
 /**
  * The schedules, and which of them is LIVE.
@@ -261,7 +261,7 @@ describe("sync-drain — a bounded batch, one unit per request", () => {
       "promotionPage", "conversionPage",
     ]);
     // ONLY inside jq expressions: a bare /\.\w+/ scan also matches the hostname in
-    // mbo-rewards-backend.vercel.app, which is not a field read.
+    // api.mborewards.com, which is not a field read.
     const jqExpressions = [...DRAIN_RUN.matchAll(/jq -r '([^']+)'/g)].map((m) => m[1]);
     const read = jqExpressions.flatMap((expr) => [...expr.matchAll(/\.([a-zA-Z]+)/g)].map((m) => m[1]));
     assert.ok(read.length > 0, "the drain must actually parse its response");

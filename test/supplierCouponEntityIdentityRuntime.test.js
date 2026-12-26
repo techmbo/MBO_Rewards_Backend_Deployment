@@ -53,37 +53,27 @@ function uniqueViolation(target) {
 
 /**
  * @param {object} opts
- * @param {number} [opts.gateInitialLookups] hold the first N findByEntityId calls until all N have
- *   arrived, then answer each from the store as it was BEFORE any of them wrote — the interleaving
- *   in which two workers both decide to create.
+ * @param {number} [opts.gateCreates] hold writes until N workers finish both lookups.
  * @param {string[]} [opts.missFirstLookupFor] entity ids whose FIRST findByEntityId returns null even
  *   if a row exists — a row committed between the lookup and the create.
  * @param {number} [opts.forceViolationsOnCreate] make the next N creates throw P2002 without writing.
  */
-function harness({ seed = [], gateInitialLookups = 0, missFirstLookupFor = [], forceViolationsOnCreate = 0 } = {}) {
+function harness({ seed = [], gateCreates = 0, missFirstLookupFor = [], forceViolationsOnCreate = 0 } = {}) {
   const rows = [...seed];
-  const calls = { findByEntityId: 0, findByNaturalKey: 0, create: 0, update: 0 };
+  const calls = { transactions: 0, findByEntityId: 0, findByNaturalKey: 0, create: 0, update: 0 };
   const failures = [];
   let seq = 0;
   let forcedViolations = forceViolationsOnCreate;
   const missed = new Set();
 
-  const gate = { waiting: [], arrived: 0, snapshot: null };
-  function gatedLookup(entityId) {
-    gate.arrived += 1;
-    if (gate.snapshot == null) gate.snapshot = rows.map((r) => ({ ...r }));
-    return new Promise((resolve) => {
-      gate.waiting.push(() => resolve(gate.snapshot.find((r) => r.entityId === entityId) ?? null));
-      if (gate.arrived === gateInitialLookups) {
-        for (const release of gate.waiting.splice(0)) release();
-      }
-    });
-  }
+  // Holding just the entity lookup lets the other worker see the winner by
+  // natural key. Synchronize at the last point before the unique-index check.
+  let releaseCreates;
+  const bothReady = new Promise(resolve => { releaseCreates = resolve; });
 
   const couponRepo = {
     findByEntityId: async (entityId) => {
       calls.findByEntityId += 1;
-      if (gateInitialLookups && gate.arrived < gateInitialLookups) return gatedLookup(entityId);
       if (missFirstLookupFor.includes(entityId) && !missed.has(entityId)) {
         missed.add(entityId);
         return null;
@@ -106,6 +96,10 @@ function harness({ seed = [], gateInitialLookups = 0, missFirstLookupFor = [], f
     },
     create: async (data) => {
       calls.create += 1;
+      if (gateCreates) {
+        if (calls.create === gateCreates) releaseCreates();
+        await bothReady;
+      }
       if (forcedViolations > 0) {
         forcedViolations -= 1;
         throw uniqueViolation(["entityId"]);
@@ -138,7 +132,10 @@ function harness({ seed = [], gateInitialLookups = 0, missFirstLookupFor = [], f
   };
 
   const service = new SupplierCouponPromotionService({
-    runInTransaction: async (fn) => fn({}),
+    runInTransaction: async (fn) => {
+      calls.transactions += 1;
+      return fn({});
+    },
     campaignRepo: {
       findByBusinessKey: async () => ({ id: PARENT }),
       findByCampaignName: async () => ({ id: PARENT }),
@@ -179,8 +176,8 @@ describe("supplier coupon entity identity — runtime behaviour under supplier_c
     assert.equal(h.calls.create, 1);
   });
 
-  it("B. concurrent promotion of one entity: both see no row, the second create hits P2002, re-reads by entityId, updates, one row", async () => {
-    const h = harness({ gateInitialLookups: 2 });
+  it("B. concurrent promotion of one entity: both see no row, the second create hits P2002, re-reads by entityId, updates, one row", { timeout: 10000 }, async () => {
+    const h = harness({ gateCreates: 2 });
     const entity = awinOffer(4105429, { url: SHARED_LINK });
 
     const [a, b] = await Promise.all([h.promote(entity), h.promote(entity)]);
@@ -189,6 +186,7 @@ describe("supplier coupon entity identity — runtime behaviour under supplier_c
     assert.deepEqual(results, ["created", "updated"], "one create wins, the other converges by update");
     assert.equal(h.rows.length, 1, "the unique index makes the race converge on one row");
     assert.equal(h.rowsFor(entity).length, 1);
+    assert.equal(h.calls.transactions, 3, "the losing worker retries in a fresh transaction");
     assert.equal(h.calls.create, 2, "both workers attempted a create");
     assert.equal(h.calls.update, 1, "the loser updated after its re-read");
     assert.ok(h.calls.findByEntityId >= 3, "the loser re-read by entityId after the violation");

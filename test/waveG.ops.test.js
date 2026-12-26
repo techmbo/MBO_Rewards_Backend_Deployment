@@ -237,7 +237,7 @@ describe("Wave G — Product ops + health", () => {
     assert.ok(db.product.findMany.mock.calls[0].arguments[0].where.sources);
   });
 
-  it("falls back to staged entity products when Product table is empty", async () => {
+  it("keeps staged entities out of an empty canonical product catalog", async () => {
     const db = mockDb();
     db.product.findMany = mock.fn(async () => []);
     db.product.count = mock.fn(async () => 0);
@@ -265,11 +265,11 @@ describe("Wave G — Product ops + health", () => {
       promotion: { promoteBatch: async () => ({ processed: 0 }) },
     });
     const out = await svc.listProducts({});
-    assert.equal(out.total, 1);
-    assert.equal(out.source, "entity-product");
-    assert.equal(out.rows[0].networkSource, "IMPACT");
-    assert.equal(out.rows[0].productName, "Running Shoe");
-    assert.equal(out.rows[0].productFeedSource, "Catalog Item");
+    assert.equal(out.total, 0);
+    assert.deepEqual(out.rows, []);
+    assert.equal(out.truthLevel, "CANONICAL_PRODUCT");
+    assert.equal(db.entity.findMany.mock.callCount(), 0);
+    assert.equal(db.entity.count.mock.callCount(), 0);
   });
 
   it("data quality summary returns structured counts", async () => {

@@ -146,7 +146,8 @@ export class SupplierCouponPromotionService extends PromotionService {
 
       let outcome = { result: "skipped", record: null };
 
-      await this.runInTransaction(async (tx) => {
+      let createConflict;
+      const write = async (tx) => {
         const existingByEntity = await this.couponRepo.findByEntityId(entity.id, tx);
         // The entity's OWN row always wins. Only when it has none does the natural key get a say,
         // and then only over a row that no other supplier coupon has claimed.
@@ -172,28 +173,14 @@ export class SupplierCouponPromotionService extends PromotionService {
           record = await this.couponRepo.update(existing.id, updateData, tx);
           result = "updated";
         } else {
+          // A retry may only adopt a row that passed the same ownership checks.
+          if (createConflict) throw createConflict;
           try {
             record = await this.couponRepo.create(createData, tx);
             result = "created";
           } catch (error) {
-            if (!isPrismaUniqueViolation(error)) throw error;
-            // Same rule on the race path: a row another coupon owns is not ours to take, so a
-            // genuine unique violation is re-thrown rather than resolved by overwriting a stranger.
-            const racedByEntity = await this.couponRepo.findByEntityId(entity.id, tx);
-            const racedByNaturalKey = racedByEntity
-              ? null
-              : await this.couponRepo.findByNaturalKey(naturalKey, tx);
-            const raced =
-              racedByEntity ??
-              (canAdoptCouponByNaturalKey(racedByNaturalKey, {
-                entityId: entity.id,
-                supplierCouponId: mapped.supplierCouponId,
-              })
-                ? racedByNaturalKey
-                : null);
-            if (!raced) throw error;
-            record = await this.couponRepo.update(raced.id, updateData, tx);
-            result = "updated";
+            if (isPrismaUniqueViolation(error)) createConflict = error;
+            throw error;
           }
         }
 
@@ -218,7 +205,17 @@ export class SupplierCouponPromotionService extends PromotionService {
         }
 
         outcome = { result, record };
-      });
+      };
+
+      try {
+        await this.runInTransaction(write);
+      } catch (error) {
+        // PostgreSQL aborts the entire transaction on a unique violation. Wait
+        // for rollback before re-reading the winning row in a fresh transaction.
+        // Retry only a conflicting insert, never an update or outbox failure.
+        if (!createConflict || error !== createConflict) throw error;
+        await this.runInTransaction(write);
+      }
 
       // A coupon that failed earlier — most often PARENT_CAMPAIGN_NOT_FOUND, because its parent
       // campaign had not been promoted yet — leaves an OPEN MapperError behind. Promotion has now
