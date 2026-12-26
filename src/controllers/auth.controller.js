@@ -5,6 +5,7 @@ import {
   logAccess,
   PUBLIC_REGISTRATION_CLOSED_MESSAGE,
   registerUser,
+  revokeSession,
   signAccessToken,
   toPublicUser,
   findUserByEmail,
@@ -132,6 +133,7 @@ export async function meHandler(req, res) {
 }
 
 export async function logoutHandler(req, res) {
+  await revokeSession(req.user.id, req.sessionToRevoke);
   await logAccess({
     userId: req.user.id,
     action: "auth.logout",

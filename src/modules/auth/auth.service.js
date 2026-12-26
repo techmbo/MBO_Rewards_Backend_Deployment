@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { prisma } from "../../database/prisma.js";
@@ -45,16 +46,39 @@ export function signAccessToken(user) {
       clientId: user.clientId ?? null,
     },
     getJwtSecret(),
-    { expiresIn: TOKEN_EXPIRY },
+    { expiresIn: TOKEN_EXPIRY, jwtid: randomUUID(), algorithm: "HS256" },
   );
 }
 
 export function verifyAccessToken(token) {
-  return jwt.verify(token, getJwtSecret());
+  const payload = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] });
+  if (typeof payload?.sub !== "string" || !payload.sub || !Number.isSafeInteger(payload.exp)) {
+    throw new Error("Invalid session.");
+  }
+  return payload;
 }
 
-export async function findUserById(id) {
-  return prisma.user.findUnique({ where: { id } });
+// Digest the verified signed input, including the unique login ID on new
+// tokens. This also covers unexpired tokens issued before IDs were added.
+export function sessionDigest(token) {
+  return createHash("sha256").update(token.slice(0, token.lastIndexOf("."))).digest("hex");
+}
+
+export async function findUserById(id, digest) {
+  return prisma.user.findUnique({
+    where: { id, revokedSessions: { none: { digest } } },
+  });
+}
+
+export async function revokeSession(userId, { digest, expiresAt }) {
+  await prisma.$transaction([
+    prisma.revokedSession.deleteMany({ where: { expiresAt: { lt: new Date() } } }),
+    prisma.revokedSession.upsert({
+      where: { digest },
+      create: { digest, userId, expiresAt },
+      update: {},
+    }),
+  ]);
 }
 
 export async function findUserByEmail(email) {

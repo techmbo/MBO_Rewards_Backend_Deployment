@@ -5,7 +5,7 @@ import {
   roleHasAnyPermission,
   roleHasPermission,
 } from "../auth/permissions.js";
-import { findUserById, logAccess, verifyAccessToken } from "../modules/auth/auth.service.js";
+import { findUserById, logAccess, sessionDigest, verifyAccessToken } from "../modules/auth/auth.service.js";
 import { ClientCredentialService } from "../modules/client/services/clientCredential.service.js";
 import { ClientRepository } from "../modules/client/repositories/client.repository.js";
 import { isApiEndpointEnabled } from "../modules/client/apiEnvironmentConfig.js";
@@ -48,12 +48,14 @@ export async function authenticate(req, res, next) {
 
   try {
     const payload = verifyAccessToken(token);
-    const user = await findUserById(payload.sub);
+    const digest = sessionDigest(token);
+    const user = await findUserById(payload.sub, digest);
     if (!user || !user.isActive) {
       sendAuthError(res, 401, "Invalid or expired session.");
       return;
     }
 
+    req.sessionToRevoke = { digest, expiresAt: new Date(payload.exp * 1000) };
     req.user = user;
     req.permissions = getPermissionsForRole(user.role);
     next();
@@ -103,7 +105,7 @@ export async function authenticatePartner(req, res, next) {
 
   try {
     const payload = verifyAccessToken(bearer);
-    const user = await findUserById(payload.sub);
+    const user = await findUserById(payload.sub, sessionDigest(bearer));
     if (!user || !user.isActive) {
       sendAuthError(res, 401, "Authentication required.");
       return;

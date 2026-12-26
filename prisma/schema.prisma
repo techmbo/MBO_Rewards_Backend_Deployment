@@ -243,9 +243,20 @@ model User {
   updatedAt       DateTime  @updatedAt
 
   accessLogs AccessLog[]
+  revokedSessions RevokedSession[]
 
   @@index([clientId])
   @@index([inviteTokenHash])
+}
+
+model RevokedSession {
+  digest    String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@index([userId])
 }
 
 model EmailOtp {
