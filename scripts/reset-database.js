@@ -1,27 +1,21 @@
-/**
- * Wipe all application data and keep admin user(s) only.
- *
- * Usage:
- *   node scripts/reset-database.js --confirm
- *   node scripts/reset-database.js --confirm --email=admin@mbo.demo
- *
- * Uses DIRECT_URL when set (recommended for Supabase truncate).
- */
-import "dotenv/config";
+// Only for disposable local test databases. Set NODE_ENV=test and
+// RESET_DATABASE_URL=postgresql://127.0.0.1:5432/mbo_rewards_test
+// and pass --confirm explicitly. Never use a port forward.
+import { resetTarget } from "./reset-policy.js";
 import { PrismaClient } from "@prisma/client";
 
 const args = process.argv.slice(2);
-const confirmed = args.includes("--confirm");
+const url = resetTarget(process.env, args);
 const emailArg = args.find((a) => a.startsWith("--email="));
 const keepEmail = emailArg ? emailArg.split("=")[1]?.trim().toLowerCase() : null;
 
 const prisma = new PrismaClient({
   datasources: {
-    db: { url: process.env.DIRECT_URL || process.env.DATABASE_URL },
+    db: { url },
   },
 });
 
-async function listTables() {
+async function listTables(prisma) {
   const rows = await prisma.$queryRaw`
     SELECT tablename
     FROM pg_tables
@@ -32,13 +26,9 @@ async function listTables() {
   return rows.map((r) => r.tablename);
 }
 
-async function main() {
-  if (!confirmed) {
-    console.error("Refusing to run without --confirm");
-    console.error("Example: node scripts/reset-database.js --confirm");
-    process.exit(1);
-  }
-
+async function reset(prisma) {
+  const [target] = await prisma.$queryRaw`SELECT current_database() AS name`;
+  if (target?.name !== "mbo_rewards_test") throw new Error("Unexpected database");
   const adminWhere = keepEmail
     ? { email: keepEmail, role: "ADMIN" }
     : { role: "ADMIN" };
@@ -53,16 +43,11 @@ async function main() {
     );
   }
 
-  console.log("Keeping admin user(s):");
-  for (const u of admins) {
-    console.log(`  • ${u.email} (${u.name || u.id})`);
-  }
-
-  const tables = await listTables();
+  const tables = await listTables(prisma);
   console.log(`\nTruncating ${tables.length} tables (preserving _prisma_migrations)…`);
 
-  const quoted = tables.map((t) => `"${t}"`).join(", ");
-  await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
+  const quoted = tables.map((t) => `"public"."${t.replaceAll('"', '""')}"`).join(", ");
+  await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${quoted} RESTART IDENTITY RESTRICT`);
 
   console.log("Restoring admin user(s)…");
   for (const admin of admins) {
@@ -84,24 +69,11 @@ async function main() {
     });
   }
 
-  const userCount = await prisma.user.count();
-  const entityCount = await prisma.entity.count();
-  const clientCount = await prisma.client.count();
-  const supplierCampaignCount = await prisma.supplierCampaign.count();
-
-  console.log("\nDone.");
-  console.log(`  Users:              ${userCount}`);
-  console.log(`  Entities:           ${entityCount}`);
-  console.log(`  Clients:            ${clientCount}`);
-  console.log(`  Supplier campaigns: ${supplierCampaignCount}`);
-  console.log("\nDatabase is empty except admin login(s). Re-sync suppliers from the UI when ready.");
 }
 
-main()
-  .catch((error) => {
-    console.error("Reset failed:", error.message);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+try {
+  await prisma.$transaction(reset);
+  console.log("Local test database reset completed.");
+} finally {
+  await prisma.$disconnect();
+}
