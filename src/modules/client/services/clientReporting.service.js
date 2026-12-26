@@ -1,3 +1,4 @@
+import { conversionScope, orderScope, financialScope } from "../tenantScope.js";
 import { prisma } from "../../../database/prisma.js";
 import { fail } from "../../../core/apiResponse.js";
 import { getPagination } from "../../../core/pagination.js";
@@ -95,6 +96,7 @@ export class ClientReportingService {
   }
 
   async assertClient(clientId, { requireActive = true } = {}) {
+    if (!clientId) throw fail("Client not found.", 404);
     if (requireActive) {
       return this.partnerCampaigns.assertPartnerClient(clientId);
     }
@@ -189,6 +191,7 @@ export class ClientReportingService {
         maxDate.setUTCDate(maxDate.getUTCDate() + 1);
         const conversions = await this.prisma.conversion.findMany({
           where: {
+            ...conversionScope(clientId),
             campaignSourceId: { in: sourceIds },
             conversionDate: { gte: minDate, lt: maxDate },
             clientAssignment: { clientId },
@@ -234,7 +237,7 @@ export class ClientReportingService {
     const [orders, trackingLinks] = await Promise.all([
       allOrderIds.size
         ? this.prisma.order.findMany({
-            where: { id: { in: [...allOrderIds] } },
+            where: { ...orderScope(clientId), id: { in: [...allOrderIds] } },
             select: { id: true, orderValue: true, validationStatus: true },
           })
         : Promise.resolve([]),
@@ -531,10 +534,10 @@ export class ClientReportingService {
         : new Date(`${to.slice(0, 10)}T23:59:59.999Z`);
     }
 
-    const scopeOr = [{ clientAssignment: { clientId } }, { order: { clientId } }];
+    const scope = conversionScope(clientId);
 
     const where = {
-      OR: scopeOr,
+      ...scope,
       ...(Object.keys(dateFilter).length ? { conversionDate: dateFilter } : {}),
     };
     if (query.network) {
@@ -814,14 +817,15 @@ export class ClientReportingService {
           .map((s) => String(s).toUpperCase()),
       ),
     ];
-    const scopeOr = [{ clientAssignment: { clientId } }, { order: { clientId } }];
+    const scope = conversionScope(clientId);
 
     const where = {
-      OR: scopeOr,
+      ...scope,
       status: { in: ["APPROVED", "PAID"] },
       ...(hasDate
         ? {
             AND: [
+              ...scope.AND,
               {
                 OR: [
                   { approvedDate: dateFilter },
@@ -1077,7 +1081,7 @@ export class ClientReportingService {
     const statusFilter = query.status ? String(query.status).trim() : null;
 
     const where = {
-      clientId,
+      ...orderScope(clientId),
       ...(from || to
         ? {
             orderDate: {
@@ -1110,6 +1114,7 @@ export class ClientReportingService {
           },
           items: true,
           financialTransactions: {
+            where: financialScope(clientId),
             select: {
               clientPayable: true,
               reportingClientPayable: true,
@@ -1118,6 +1123,7 @@ export class ClientReportingService {
             },
           },
           conversions: {
+            where: conversionScope(clientId),
             select: { clientCommission: true, status: true },
           },
         },
@@ -1190,7 +1196,7 @@ export class ClientReportingService {
 
     const orders = await this.prisma.order.findMany({
       where: {
-        clientId,
+        ...orderScope(clientId),
         ...(currencyFilter ? { currency: currencyFilter } : {}),
       },
       include: {
@@ -1204,6 +1210,7 @@ export class ClientReportingService {
           },
         },
         financialTransactions: {
+            where: financialScope(clientId),
           select: {
             clientPayable: true,
             reportingClientPayable: true,
@@ -1212,7 +1219,7 @@ export class ClientReportingService {
             transactionType: true,
           },
         },
-        conversions: { select: { clientCommission: true } },
+        conversions: { where: conversionScope(clientId), select: { clientCommission: true } },
       },
       take: 5000,
     });
@@ -1307,7 +1314,7 @@ export class ClientReportingService {
     // Orphan FT (no order) — still clientPayable only; incomplete brand/source dims stay null.
     const ftOrphans = await this.prisma.financialTransaction.findMany({
       where: {
-        clientId,
+        ...financialScope(clientId),
         orderId: null,
         ...(currencyFilter
           ? {

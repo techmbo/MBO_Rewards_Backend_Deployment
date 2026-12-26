@@ -1,3 +1,4 @@
+import { conversionScope } from "../tenantScope.js";
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "../../../database/prisma.js";
 import { BACKEND_URL } from "../../../config/urls.js";
@@ -65,6 +66,7 @@ export class PortalDashboardService {
   }
 
   async assertClient(clientId) {
+    if (!clientId) throw fail("Client not found.", 404);
     return this.partnerCampaigns.assertPartnerClient(clientId);
   }
 
@@ -211,7 +213,7 @@ export class PortalDashboardService {
 
     if (ids.length) {
       const conversions = await this.prisma.conversion.findMany({
-        where: { clientAssignmentId: { in: ids } },
+        where: { ...conversionScope(clientId), clientAssignmentId: { in: ids } },
         select: {
           clientAssignmentId: true,
           status: true,

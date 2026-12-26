@@ -613,6 +613,22 @@ describe("requirePortalUser — route boundary (real router, real authenticatePa
     assert.deepEqual(calls, []);
   });
 
+  it("all client claims must match, including mixed aliases across query and body", async () => {
+    for (const [method, path, bearer] of [
+      ["PUT", "/portal/v1/bank", portalToken],
+      ["POST", "/portal/v1/api-keys/rotate", portalToken],
+      ["GET", "/v1/client/orders", PROD_KEY],
+    ]) {
+      const { status } = await call(server.baseUrl, {
+        method, bearer,
+        path: path + "?clientId=" + CLIENT_ID + (method === "GET" ? "&client_id=" + OTHER_CLIENT_ID : ""),
+        body: method === "GET" ? undefined : { client_id: OTHER_CLIENT_ID },
+      });
+      assert.equal(status, 403, path);
+      assert.deepEqual(calls, []);
+    }
+  });
+
   // safe API regression
   const SAFE_API_ROUTES = [
     { path: "/v1/client/account", service: "getMe" },

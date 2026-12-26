@@ -235,8 +235,10 @@ export class ClientCampaignAssignmentRepository {
    */
   async findPartnerCampaignForClient({ clientId, id }, client = null) {
     const db = resolveClient(client);
+    if (!clientId || !id) return null;
     const baseWhere = {
       clientId,
+      published: true,
       status: { in: ACTIVE_ASSIGNMENT_STATUSES },
       canonicalCampaign: {
         deletedAt: null,

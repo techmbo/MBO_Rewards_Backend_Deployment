@@ -1,3 +1,4 @@
+import { conversionScope, financialScope } from "../client/tenantScope.js";
 import { prisma } from "../../database/prisma.js";
 import { netFinancialPosition } from "./commissionCalculation.service.js";
 import { isRejectedConversionStatus } from "../reporting/attributionMath.js";
@@ -120,7 +121,7 @@ export class FinanceConsumerService {
 
   async loadClientFinancialTransactions(clientId, { from, to, assignmentIds = null } = {}, client = null) {
     const db = client ?? this.db;
-    const where = { clientId };
+    const where = financialScope(clientId);
     if (from || to) {
       where.effectiveAt = {
         ...(from ? { gte: from } : {}),
@@ -141,6 +142,7 @@ export class FinanceConsumerService {
     if (!assignmentIds?.length) return [];
     return db.conversion.findMany({
       where: {
+        ...(clientId ? conversionScope(clientId) : {}),
         clientAssignmentId: { in: assignmentIds },
         ...(from || to
           ? {

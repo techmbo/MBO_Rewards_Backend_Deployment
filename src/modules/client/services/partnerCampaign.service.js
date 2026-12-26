@@ -21,6 +21,7 @@ export class PartnerCampaignService {
   }
 
   async assertPartnerClient(clientId) {
+    if (!clientId) throw fail("Client not found.", 404);
     const client = await this.clientRepo.findById(clientId);
     if (!client) throw fail("Client not found.", 404);
     if (client.status === "OFFBOARDED" || client.deletedAt) {
@@ -39,6 +40,7 @@ export class PartnerCampaignService {
    */
   projectAssignment(assignment, client = null, opts = {}) {
     const requirePublished = opts.requirePublished !== false;
+    if (client?.id && assignment?.clientId && assignment.clientId !== client.id) return null;
     const clientCtx = client || { status: "ACTIVE", deletedAt: null };
 
     const allotted = this.visibility.isAssignmentAllottedToClient(assignment, {

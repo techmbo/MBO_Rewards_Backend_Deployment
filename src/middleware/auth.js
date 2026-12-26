@@ -69,6 +69,15 @@ export async function authenticate(req, res, next) {
  * or CLIENT portal JWT. Sets req.partnerClientId from credentials — clients never pass clientId.
  */
 export async function authenticatePartner(req, res, next) {
+  function proceed(clientId) {
+    if (!clientId) return sendAuthError(res, 401, "Authentication required.");
+    const claims = [req.query?.clientId, req.query?.client_id, req.body?.clientId, req.body?.client_id];
+    if (claims.some(value => value != null && value !== "" && value !== clientId)) {
+      return sendAuthError(res, 403, "clientId does not match authenticated tenant.");
+    }
+    next();
+  }
+
   const presentedApiKey = extractPartnerApiKey(req);
 
   if (presentedApiKey != null) {
@@ -89,7 +98,7 @@ export async function authenticatePartner(req, res, next) {
         credentialId: match.credentialId,
         environment: match.environment || "PRODUCTION",
       };
-      next();
+      proceed(match.clientId);
       return;
     } catch {
       sendAuthError(res, 401, "Authentication required.");
@@ -126,7 +135,7 @@ export async function authenticatePartner(req, res, next) {
     req.partnerClientId = user.clientId;
     req.partnerClient = client;
     req.partnerAuth = { type: "portal_user", userId: user.id };
-    next();
+    proceed(user.clientId);
   } catch {
     sendAuthError(res, 401, "Authentication required.");
   }

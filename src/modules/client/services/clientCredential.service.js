@@ -72,6 +72,7 @@ export class ClientCredentialService {
   }
 
   async assertActiveClient(clientId) {
+    if (!clientId) throw fail("Client not found.", 404);
     const client = await this.clientRepo.findById(clientId);
     if (!client) throw fail("Client not found.", 404);
     if (client.status === "OFFBOARDED") throw fail("Cannot issue credentials for an offboarded client.", 409);
@@ -205,7 +206,7 @@ export class ClientCredentialService {
     });
     for (const row of active) {
       await prisma.clientApiCredential.update({
-        where: { id: row.id },
+        where: { id: row.id, clientId, environment: env },
         data: { revokedAt: new Date() },
       });
     }
@@ -256,6 +257,7 @@ export class ClientCredentialService {
   }
 
   async revokeApiCredential(clientId, credentialId) {
+    if (!clientId || !credentialId) throw fail("API credential not found.", 404);
     const record = await prisma.clientApiCredential.findFirst({
       where: { id: credentialId, clientId },
     });
@@ -263,7 +265,7 @@ export class ClientCredentialService {
     if (record.revokedAt) return record;
 
     return prisma.clientApiCredential.update({
-      where: { id: credentialId },
+      where: { id: credentialId, clientId },
       data: { revokedAt: new Date() },
     });
   }
@@ -295,7 +297,7 @@ export class ClientCredentialService {
     }
 
     await prisma.clientApiCredential.update({
-      where: { id: match.id },
+      where: { id: match.id, clientId: match.clientId, revokedAt: null },
       data: { lastUsedAt: new Date() },
     });
 
