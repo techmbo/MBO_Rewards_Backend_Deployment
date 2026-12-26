@@ -181,9 +181,10 @@ function startServer() {
   });
 }
 
-async function call(baseUrl, { method = "GET", path: routePath, bearer, apiKeyHeader, body } = {}) {
+async function call(baseUrl, { method = "GET", path: routePath, bearer, idempotencyKey, apiKeyHeader, body } = {}) {
   const headers = { Accept: "application/json" };
   if (bearer) headers.Authorization = `Bearer ${bearer}`;
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   if (apiKeyHeader) headers["X-Api-Key"] = apiKeyHeader;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(`${baseUrl}${routePath}`, {
@@ -564,6 +565,7 @@ describe("requirePortalUser — route boundary (real router, real authenticatePa
         method: "POST",
         path: routePath,
         bearer: portalToken,
+        idempotencyKey: "test-withdrawal",
         body: { amount: 1000 },
       });
       assert.equal(status, 201, routePath);
@@ -572,6 +574,7 @@ describe("requirePortalUser — route boundary (real router, real authenticatePa
       assert.equal(hit.clientId, CLIENT_ID);
       assert.equal(hit.args.requestedBy, PORTAL_USER.id, routePath);
       assert.equal(hit.args.amount, 1000);
+      assert.equal(hit.args.idempotencyKey, "test-withdrawal");
     }
   });
 

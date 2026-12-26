@@ -1635,6 +1635,8 @@ model ClientBankAccount {
 }
 
 model ClientWithdrawal {
+  requestDigest String?
+  @@unique([clientId, requestDigest])
   id          String                 @id @default(uuid())
   clientId    String
   client      Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)

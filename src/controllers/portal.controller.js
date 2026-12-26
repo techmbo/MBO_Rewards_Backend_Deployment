@@ -82,6 +82,7 @@ export async function portalWithdrawHandler(req, res, next) {
     const clientId = requirePartnerClient(req, res);
     if (!clientId) return;
     const payload = await portal.requestWithdrawal(clientId, {
+      idempotencyKey: req.get("Idempotency-Key"),
       amount: req.body?.amount,
       requestedBy: req.user?.id || null,
     });

@@ -85,6 +85,7 @@ export function corsOptions() {
     allowedHeaders: [
       "Content-Type",
       "Authorization",
+      "Idempotency-Key",
       "X-Api-Key",
       "X-Request-Id",
       "X-Trace-Id",

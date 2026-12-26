@@ -265,6 +265,7 @@ export async function clientCreateWithdrawalHandler(req, res, next) {
     );
     const portal = new PortalDashboardService();
     const payload = await portal.requestWithdrawal(clientId, {
+      idempotencyKey: req.get("Idempotency-Key"),
       amount: req.body?.amount,
       requestedBy: req.user?.id || null,
     });

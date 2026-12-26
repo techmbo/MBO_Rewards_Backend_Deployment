@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "../../../database/prisma.js";
 import { BACKEND_URL } from "../../../config/urls.js";
 import { fail } from "../../../core/apiResponse.js";
@@ -40,9 +41,14 @@ function bankEncKey() {
   return process.env.OAUTH_TOKEN_ENCRYPTION_KEY || process.env.JWT_SECRET;
 }
 
-function newWithdrawalRef() {
-  const n = Math.floor(1000 + Math.random() * 9000);
-  return `WD-${n}`;
+function withdrawalReceipt(row) {
+  return {
+    id: row.id,
+    reference: row.reference,
+    date: row.createdAt.toISOString().slice(0, 10),
+    amount: money(row.amount),
+    status: "Requested",
+  };
 }
 
 /**
@@ -190,8 +196,8 @@ export class PortalDashboardService {
     };
   }
 
-  async getPaymentsSummary(clientId) {
-    const client = await this.assertClient(clientId);
+  async getPaymentsSummary(clientId, lockedClient = null) {
+    const client = lockedClient ?? await this.assertClient(clientId);
 
     const assignmentRows = await this.prisma.clientCampaignAssignment.findMany({
       where: { clientId, status: { not: "REVOKED" } },
@@ -246,10 +252,15 @@ export class PortalDashboardService {
       take: 100,
     });
 
-    const inProgress = withdrawals
+    // The displayed history is paginated. Reservations and payouts are lifetime totals.
+    const totals = withdrawals.length < 100 ? withdrawals :
+      (await this.prisma.clientWithdrawal.groupBy({
+        by: ["status"], where: { clientId }, _sum: { amount: true },
+      })).map(row => ({ status: row.status, amount: row._sum.amount }));
+    const inProgress = totals
       .filter((w) => ["REQUESTED", "PROCESSING"].includes(w.status))
       .reduce((s, w) => s + money(w.amount), 0);
-    const paid = withdrawals
+    const paid = totals
       .filter((w) => w.status === "PAID")
       .reduce((s, w) => s + money(w.amount), 0);
     const available = Math.max(0, money(approved) - inProgress - paid);
@@ -263,7 +274,7 @@ export class PortalDashboardService {
       legacyPending: pending,
       financeNet: financeCmp.finance.net,
     });
-    if (this.financeConsumer.getMode() === FINANCE_CONSUMER_MODES.SHADOW) {
+    if (!lockedClient && this.financeConsumer.getMode() === FINANCE_CONSUMER_MODES.SHADOW) {
       if (financeCmp.comparison.status !== "MATCH") {
         await this.financeConsumer.recordShadowDiscrepancy({
           clientId,
@@ -370,33 +381,52 @@ export class PortalDashboardService {
     };
   }
 
-  async requestWithdrawal(clientId, { amount, requestedBy }) {
-    await this.assertClient(clientId);
-    const bank = await this.prisma.clientBankAccount.findUnique({ where: { clientId } });
-    if (!bank) throw fail("Add bank details before requesting a withdrawal.", 400);
-
-    const summary = await this.getPaymentsSummary(clientId);
-    const value = money(amount);
-    if (!value || value < 1000) throw fail("Minimum withdrawal is 1,000.", 400);
-    if (value > summary.kpis.available) throw fail("Amount exceeds available balance.", 400);
-
-    let reference = newWithdrawalRef();
-    for (let i = 0; i < 5; i += 1) {
-      const clash = await this.prisma.clientWithdrawal.findUnique({ where: { reference } });
-      if (!clash) break;
-      reference = newWithdrawalRef();
+  async requestWithdrawal(clientId, { amount, requestedBy, idempotencyKey }) {
+    if (!clientId || !requestedBy) throw fail("Portal login required.", 403);
+    if (!["number", "string"].includes(typeof amount) ||
+        !/^\d{1,14}(?:\.\d{1,4})?$/.test(String(amount)) ||
+        !Number.isSafeInteger(Math.round(Number(amount) * 10000))) {
+      throw fail("Invalid withdrawal amount.", 400);
     }
+    const value = money(amount);
+    if (value < 1000) throw fail("Minimum withdrawal is 1,000.", 400);
+    if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" ||
+        !/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey))) {
+      throw fail("Invalid Idempotency-Key.", 400);
+    }
+    const requestDigest = idempotencyKey
+      ? createHash("sha256").update(idempotencyKey).digest("hex") : null;
 
-    const row = await this.prisma.clientWithdrawal.create({
-      data: {
-        clientId,
-        reference,
-        amount: value,
-        currency: summary.currency || undefined,
-        status: "REQUESTED",
-        requestedBy: requestedBy || null,
-      },
-    });
+    const { row, replay } = await this.prisma.$transaction(async tx => {
+      // Both routes serialize on the same tenant row. Read committed ensures
+      // the next statement sees the preceding lock holder's committed request.
+      await tx.$queryRaw`SELECT id FROM clients WHERE id = ${clientId} FOR UPDATE`;
+      const client = await tx.client.findFirst({ where: { id: clientId, deletedAt: null, status: "ACTIVE" } });
+      if (!client) throw fail("Client account is not active.", 403);
+      const previous = requestDigest
+        ? await tx.clientWithdrawal.findFirst({ where: { clientId, requestDigest } })
+        : await tx.clientWithdrawal.findFirst({
+            where: { clientId, requestedBy, amount: value, requestDigest: null,
+              createdAt: { gte: new Date(Date.now() - 60000) } },
+            orderBy: { createdAt: "desc" },
+          });
+      if (previous) {
+        if (previous.requestedBy !== requestedBy || money(previous.amount) !== value) {
+          throw fail("Idempotency key already used for another withdrawal.", 409);
+        }
+        return { row: previous, replay: true };
+      }
+      const scoped = new PortalDashboardService({ prisma: tx });
+      const summary = await scoped.getPaymentsSummary(clientId, client);
+      if (!summary.bank) throw fail("Add bank details before requesting a withdrawal.", 400);
+      if (value > summary.kpis.available) throw fail("Amount exceeds available balance.", 400);
+      const row = await tx.clientWithdrawal.create({
+        data: { clientId, reference: `WD-${randomUUID()}`, amount: value,
+          currency: summary.currency || undefined, status: "REQUESTED", requestedBy, requestDigest },
+      });
+      return { row, replay: false };
+    }, { isolationLevel: "ReadCommitted", timeout: 15000 });
+    if (replay) return withdrawalReceipt(row);
 
     try {
       await this.audit.record({
@@ -414,13 +444,7 @@ export class PortalDashboardService {
       // best-effort
     }
 
-    return {
-      id: row.id,
-      reference: row.reference,
-      date: row.createdAt.toISOString().slice(0, 10),
-      amount: money(row.amount),
-      status: "Requested",
-    };
+    return withdrawalReceipt(row);
   }
 
   async listTeam(clientId) {
