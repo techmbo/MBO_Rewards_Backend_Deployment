@@ -79,3 +79,27 @@ test("older paid withdrawals still reduce balance beyond 100 rows", { skip: !ena
   await assert.rejects(a.send("over"), /exceeds available/);
   assert.equal(await a.count(), 101);
 });
+
+test("portal financial reads isolate client balances, statements and withdrawals", { skip: !enabled }, async t => {
+  const a = await account(t, 3200);
+  const b = await account(t, 6000);
+  const service = new PortalDashboardService();
+  for (const tenant of [a, b]) {
+    tenant.receipt = await tenant.send("shared-key");
+    tenant.statement = await prisma.clientStatement.create({
+      data: { clientId: tenant.id, periodStart: new Date("2026-01-01"),
+        periodEnd: new Date("2026-01-31"), currency: "INR", closingBalance: 1000 },
+    });
+  }
+  for (const [owner, other, expected] of [[a, b, 2200], [b, a, 5000]]) {
+    const payments = await service.getPaymentsSummary(owner.id);
+    assert.equal(payments.kpis.available, expected);
+    assert.deepEqual(payments.withdrawals.map(row => row.id), [owner.receipt.id]);
+    const detail = await service.getWithdrawalRequestDetail(owner.id, owner.receipt.id);
+    assert.equal(detail.request.id, owner.receipt.id);
+    const statement = await service.getPayableStatementDetail(owner.id, owner.statement.id);
+    assert.equal(statement.statement.id, owner.statement.id);
+    await assert.rejects(service.getWithdrawalRequestDetail(owner.id, other.receipt.id), { statusCode: 404 });
+    await assert.rejects(service.getPayableStatementDetail(owner.id, other.statement.id), { statusCode: 404 });
+  }
+});
