@@ -43,9 +43,9 @@ function buildAssignment({
   // Relative window so the fixture never expires as the calendar moves on.
   assignmentStart = daysFromNow(-30),
   assignmentEnd = daysFromNow(30),
-  couponValidFrom = new Date("2026-07-01"),
-  couponValidUntil = new Date("2026-12-31"),
-  supplierStart = new Date("2026-07-01"),
+  couponValidFrom = daysFromNow(-60),
+  couponValidUntil = daysFromNow(60),
+  supplierStart = daysFromNow(-60),
   supplierStatus = "ACTIVE",
   catalogStatus = "PUBLISHED",
   catalogVisibility = "ASSIGNABLE",

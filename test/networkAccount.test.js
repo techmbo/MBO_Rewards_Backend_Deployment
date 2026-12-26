@@ -78,7 +78,8 @@ describe("network account — DTO secrecy", () => {
       financeSyncEnabled: false,
       lastSyncError: "Boostiny 401 apiKey=supersecretvalue123",
       lastSuccessfulSync: new Date("2026-08-14T21:55:00Z"),
-      tokenExpiresAt: new Date("2026-12-01T00:00:00Z"),
+      // Keep this credential valid so the sync error determines its health.
+      tokenExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     });
     const blob = JSON.stringify(dto);
     assert.equal(blob.includes("SECRET_SHOULD_NOT_LEAK"), false);
