@@ -1,3 +1,4 @@
+import { routeLabel } from "./platform/logging/routeLabel.js";
 import cors from "cors";
 import express from "express";
 import { ZodError } from "zod";
@@ -59,10 +60,10 @@ export function createApp() {
   app.use((err, req, res, _next) => {
     logger.error(
       sanitizeForLog({
-        err: sanitizeSecretError(err.message) || err.message,
+        errorType: err instanceof ZodError ? "validation" : "request",
         requestId: req.requestId,
         traceId: req.traceId,
-        path: req.originalUrl,
+        path: routeLabel(req),
       }),
       "unhandled error",
     );
@@ -97,6 +98,10 @@ export function createApp() {
     const status =
       err?.statusCode ||
       (upstreamStatus && upstreamStatus >= 400 && upstreamStatus < 600 ? upstreamStatus : 500);
+    if (status >= 500) {
+      res.status(status).json({ ok: false, message: "Unexpected server error" });
+      return;
+    }
     const payload = err?.response?.data?.payload;
     const upstreamMessage =
       payload?.errors?.message ||

@@ -1,3 +1,4 @@
+import { routeLabel } from "../platform/logging/routeLabel.js";
 import {
   ENTITY_TYPE_PERMISSIONS,
   getPermissionsForRole,
@@ -258,7 +259,7 @@ export function auditAction(action, resourceResolver) {
         resource,
         metadata: {
           method: req.method,
-          path: req.originalUrl,
+          path: `/api${routeLabel(req)}`,
         },
         ipAddress: req.ip,
       });
@@ -279,7 +280,7 @@ export function auditPartnerAccess(action) {
         resource: `clients:${req.partnerClientId}`,
         metadata: {
           method: req.method,
-          path: req.path,
+          path: routeLabel(req),
           authType: req.partnerAuth?.type ?? null,
           credentialId: req.partnerAuth?.credentialId ?? null,
         },

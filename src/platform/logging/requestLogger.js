@@ -1,3 +1,4 @@
+import { routeLabel } from "./routeLabel.js";
 import { randomUUID } from "node:crypto";
 import { createRequestContext, requestContext } from "./context.js";
 import { logger } from "./logger.js";
@@ -28,7 +29,7 @@ export function requestLoggerMiddleware() {
           tenantId: req.headers["x-tenant-id"] || undefined,
           ip: req.ip,
           method: req.method,
-          path: req.originalUrl,
+          path: routeLabel(req),
           status: res.statusCode,
           duration: Math.round(durationMs * 100) / 100,
         };

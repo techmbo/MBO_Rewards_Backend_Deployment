@@ -1,3 +1,4 @@
+import { routeLabel } from "../logging/routeLabel.js";
 import { Registry, collectDefaultMetrics, Counter, Histogram, Gauge } from "prom-client";
 
 export const metricsRegistry = new Registry();
@@ -118,7 +119,7 @@ export function metricsMiddleware() {
     const end = httpRequestDuration.startTimer();
     res.on("finish", () => {
       openConnections.dec();
-      const route = req.route?.path || req.path || "unknown";
+      const route = routeLabel(req);
       const labels = { method: req.method, route, status: String(res.statusCode) };
       httpRequestTotal.inc(labels);
       end(labels);
